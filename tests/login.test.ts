@@ -274,6 +274,21 @@ describe('bloqueio por e-mail não tranca o dono com aparelho confiável', () =>
     expect(mailer.sent).toHaveLength(0);
   });
 
+  it('balde cheio + aparelho falso + senhas erradas: enchem o IP e depois cortam antes do argon2', async () => {
+    await dono('dono4@nexgrid.com');
+    await encherEmail('dono4@nexgrid.com');
+    const ip = '203.0.113.88';
+    for (let i = 0; i < LIMITS.perIp.failures; i++) {
+      expect((await startAgencyLogin(ctx({ ip }), 'dono4@nexgrid.com', 'errada', 'aparelho-falso')).status).toBe('blocked');
+    }
+    const antes = (await db.select().from(accessLog).where(eq(accessLog.ip, ip))).length;
+    expect(await startAgencyLogin(ctx({ ip }), 'dono4@nexgrid.com', PASSWORD, 'aparelho-falso')).toEqual({ status: 'blocked' });
+    const linhas = await db.select().from(accessLog).where(eq(accessLog.ip, ip));
+    expect(linhas).toHaveLength(antes + 1);
+    expect(linhas.at(-1)!.event).toBe('locked'); // retorno antecipado do limite por IP
+    expect(linhas.slice(0, LIMITS.perIp.failures).every((l) => l.event === 'login_fail')).toBe(true);
+  });
+
   it('balde do IP cheio + aparelho válido → blocked', async () => {
     const { device } = await dono('dono3@nexgrid.com');
     const ip = '203.0.113.77';

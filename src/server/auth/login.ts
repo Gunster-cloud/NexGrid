@@ -25,6 +25,7 @@ export type LoginCtx = {
   now?: Date;
 };
 
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Hash argon2id descartável (mesmos parâmetros de hashPassword: m=19456,t=2,p=1).
@@ -136,14 +137,16 @@ export async function startAgencyLogin(
   );
   const credentialsOk = Boolean(user && user.passwordHash && passwordOk);
 
-  const trusted =
-    credentialsOk && deviceToken
-      ? await isTrustedDevice(ctx.db, user!.id, deviceToken, ctx.secret, ctx.now)
-      : false;
+  // A checagem do aparelho não depende do resultado da senha (sem sinal de tempo/consulta).
+  const deviceOk = deviceToken
+    ? await isTrustedDevice(ctx.db, user?.id ?? NIL_UUID, deviceToken, ctx.secret, ctx.now)
+    : false;
+  const trusted = credentialsOk && deviceOk;
 
   if (emailBlocked && !trusted) {
-    // Sem prova de dono, o bloqueio por e-mail segue valendo (e não conta como nova falha).
-    await log(ctx, norm, 'locked');
+    // Sem prova de dono, o bloqueio por e-mail segue valendo. Conta como falha (login_fail)
+    // para que tentativas com aparelho falso encham o limite por IP.
+    await log(ctx, norm, 'login_fail', user);
     return { status: 'blocked' };
   }
   if (!credentialsOk || !user) {
