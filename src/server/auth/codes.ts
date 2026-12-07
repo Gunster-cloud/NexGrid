@@ -1,5 +1,5 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '@/server/db';
 import { loginCodes } from '@/server/db/schema';
 import { hashToken } from './tokens';
@@ -58,14 +58,23 @@ export async function verifyLoginCode(
   if (active.attempts >= MAX_ATTEMPTS) return 'too_many';
   if (active.expiresAt.getTime() <= now.getTime()) return 'expired';
 
+  // Reserva a tentativa de forma atômica antes de comparar: requisições
+  // paralelas não conseguem passar de MAX_ATTEMPTS palpites no total.
+  const reserved = await db
+    .update(loginCodes)
+    .set({ attempts: sql`${loginCodes.attempts} + 1` })
+    .where(
+      and(
+        eq(loginCodes.id, active.id),
+        isNull(loginCodes.usedAt),
+        lt(loginCodes.attempts, MAX_ATTEMPTS),
+      ),
+    )
+    .returning({ id: loginCodes.id });
+  if (reserved.length === 0) return 'too_many';
+
   const matches = /^\d{6}$/.test(code) && sameHash(active.codeHash, hashToken(code, secret));
-  if (!matches) {
-    await db
-      .update(loginCodes)
-      .set({ attempts: sql`${loginCodes.attempts} + 1` })
-      .where(eq(loginCodes.id, active.id));
-    return 'invalid';
-  }
+  if (!matches) return 'invalid';
 
   // Condicional: se outra requisição já consumiu o código, 0 linhas e 'invalid'.
   const used = await db

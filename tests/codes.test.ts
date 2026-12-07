@@ -129,4 +129,35 @@ describe('códigos de acesso', () => {
     await issueLoginCode(db, u2.id, SECRET);
     expect(await verifyLoginCode(db, u1.id, c1, SECRET)).toBe('ok');
   });
+
+  it('20 palpites errados em paralelo: no máximo 5 tentativas, depois too_many', async () => {
+    const u = await newUser();
+    const code = await issueLoginCode(db, u.id, SECRET);
+    const bad = wrongCode(code);
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => verifyLoginCode(db, u.id, bad, SECRET)),
+    );
+    expect(results.filter((r) => r === 'invalid')).toHaveLength(5);
+    expect(results.filter((r) => r === 'too_many')).toHaveLength(15);
+    const [row] = await db.select().from(loginCodes).where(eq(loginCodes.userId, u.id));
+    expect(row.attempts).toBe(5);
+    expect(await verifyLoginCode(db, u.id, code, SECRET)).toBe('too_many');
+  });
+
+  it('código expirado com 5 tentativas retorna too_many', async () => {
+    const u = await newUser();
+    const now = new Date();
+    const code = await issueLoginCode(db, u.id, SECRET, now);
+    for (let i = 0; i < 5; i++) await verifyLoginCode(db, u.id, wrongCode(code), SECRET, now);
+    const later = new Date(now.getTime() + 11 * 60_000);
+    expect(await verifyLoginCode(db, u.id, code, SECRET, later)).toBe('too_many');
+  });
+
+  it('no instante exato de expiração (expiresAt == now) retorna expired', async () => {
+    const u = await newUser();
+    const now = new Date();
+    const code = await issueLoginCode(db, u.id, SECRET, now);
+    const exact = new Date(now.getTime() + 10 * 60_000);
+    expect(await verifyLoginCode(db, u.id, code, SECRET, exact)).toBe('expired');
+  });
 });
