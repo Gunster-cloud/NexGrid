@@ -87,28 +87,36 @@ export const loginCodes = pgTable(
   (t) => [index('login_codes_user_id_idx').on(t.userId)],
 );
 
-export const sessions = pgTable('sessions', {
-  id: id(),
-  tokenHash: text('token_hash').notNull().unique(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
-  createdAt: createdAt(),
-  expiresAt: tstz('expires_at').notNull(),
-  lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
-  ip: text('ip'),
-  userAgent: text('user_agent'),
-});
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: id(),
+    tokenHash: text('token_hash').notNull().unique(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    expiresAt: tstz('expires_at').notNull(),
+    lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+  },
+  (t) => [index('sessions_user_id_idx').on(t.userId)],
+);
 
-export const trustedDevices = pgTable('trusted_devices', {
-  id: id(),
-  tokenHash: text('token_hash').notNull().unique(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
-  createdAt: createdAt(),
-  expiresAt: tstz('expires_at').notNull(),
-});
+export const trustedDevices = pgTable(
+  'trusted_devices',
+  {
+    id: id(),
+    tokenHash: text('token_hash').notNull().unique(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [index('trusted_devices_user_id_idx').on(t.userId)],
+);
 
 export const accessLog = pgTable('access_log', {
   id: id(),
