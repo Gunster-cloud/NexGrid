@@ -42,16 +42,30 @@ describe('limites de tentativas', () => {
     expect(await isBlocked(db, { email, ip: '10.0.0.9' }, at(8 + 16))).toBe(false);
   });
 
-  it('só conta login_fail', async () => {
+  it('só contam login_fail e code_sent; login_ok, logout e locked não', async () => {
     const email = 'ok@exemplo.com';
-    for (let i = 0; i < 10; i++) {
-      await logAccess(
-        db,
-        { email, event: 'login_ok', ip: '10.0.0.2', userAgent: 'teste' },
-        at(i),
-      );
+    for (const event of ['login_ok', 'logout', 'locked'] as const) {
+      for (let i = 0; i < 10; i++) {
+        await logAccess(db, { email, event, ip: '10.0.0.2', userAgent: 'teste' }, at(i));
+      }
     }
     expect(await isBlocked(db, { email, ip: '10.0.0.2' }, at(11))).toBe(false);
+  });
+
+  it('code_sent conta para o bloqueio do e-mail e do IP', async () => {
+    const email = 'codigos@exemplo.com';
+    for (let i = 0; i < 8; i++) {
+      await logAccess(db, { email, event: 'code_sent', ip: '10.0.0.5', userAgent: 'teste' }, at(i));
+    }
+    expect(await isBlocked(db, { email, ip: '10.0.0.6' }, at(9))).toBe(true);
+    for (let i = 0; i < 30; i++) {
+      await logAccess(
+        db,
+        { email: `cs${i}@exemplo.com`, event: 'code_sent', ip: '10.0.0.7', userAgent: 'teste' },
+        at(i % 10),
+      );
+    }
+    expect(await isBlocked(db, { email: 'novo@exemplo.com', ip: '10.0.0.7' }, at(11))).toBe(true);
   });
 
   it('bloqueia o IP após 30 falhas com e-mails diferentes, sem afetar outro IP', async () => {

@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Db } from '@/server/db';
 import { accessLog, type AccessEvent } from '@/server/db/schema';
 import { normalizeEmail } from '@/server/email-util';
@@ -7,6 +7,13 @@ export const LIMITS = {
   perEmail: { failures: 8, minutes: 15 },
   perIp: { failures: 30, minutes: 15 },
 } as const;
+
+/**
+ * Eventos que contam para o bloqueio. `code_sent` conta junto com `login_fail`
+ * para que e-mail existente e inexistente acumulem igual (sem revelar quem existe)
+ * e para limitar o envio repetido de códigos a um mesmo endereço.
+ */
+const COUNTED_EVENTS: AccessEvent[] = ['login_fail', 'code_sent'];
 
 export type AccessEntry = {
   agencyId?: string;
@@ -48,7 +55,7 @@ async function countFailures(
     .where(
       and(
         eq(column, value),
-        eq(accessLog.event, 'login_fail'),
+        inArray(accessLog.event, COUNTED_EVENTS),
         gt(accessLog.createdAt, since),
       ),
     );

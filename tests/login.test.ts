@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Db } from '@/server/db';
-import { accessLog } from '@/server/db/schema';
+import { accessLog, sessions, users } from '@/server/db/schema';
 import { MemoryMailer } from '@/server/email/mailer';
 import { hashPassword } from '@/server/auth/password';
 import { getActorFromSession } from '@/server/auth/sessions';
@@ -108,6 +108,17 @@ describe('login de cliente', () => {
     expect(mailer.sent).toHaveLength(0);
   });
 
+  it('8 inícios de login seguidos bloqueiam o 9º, com e-mail real ou desconhecido', async () => {
+    mailer = new MemoryMailer();
+    await newClientUser('real9@x.com');
+    for (const email of ['real9@x.com', 'fantasma9@x.com']) {
+      for (let i = 0; i < LIMITS.perEmail.failures; i++) {
+        expect((await startClientLogin(ctx(), 'vila', email)).status).toBe('code_sent');
+      }
+      expect(await startClientLogin(ctx(), 'vila', email)).toEqual({ status: 'blocked' });
+    }
+  });
+
   it('após 8 falhas do e-mail → blocked, registra locked e não envia', async () => {
     mailer = new MemoryMailer();
     const u = await newClientUser('alvo@x.com');
@@ -186,7 +197,6 @@ describe('login da agência', () => {
     const user = await newStaff('vaisair@nexgrid.com');
     await startAgencyLogin(ctx(), 'vaisair@nexgrid.com', PASSWORD);
     const f = await finishLogin(ctx(), user.id, codeFrom(), true);
-    const { users } = await import('@/server/db/schema');
     await db.update(users).set({ status: 'removed' }).where(eq(users.id, user.id));
     mailer = new MemoryMailer();
     const r = await startAgencyLogin(ctx(), 'vaisair@nexgrid.com', PASSWORD, f.deviceToken);
@@ -217,13 +227,31 @@ describe('login da agência', () => {
 });
 
 describe('finishLogin e logout', () => {
-  it('sem código pendente → invalid; usuário removido não abre sessão', async () => {
+  it('sem código pendente ou id desconhecido → invalid e registra login_fail por IP', async () => {
     mailer = new MemoryMailer();
     const user = await newClientUser('sempendente@x.com');
     expect((await finishLogin(ctx(), user.id, '123456', false)).status).toBe('invalid');
-    expect((await finishLogin(ctx(), '00000000-0000-0000-0000-000000000000', '123456', false)).status).toBe(
+    const ip = '198.51.100.7';
+    expect((await finishLogin(ctx({ ip }), '00000000-0000-0000-0000-000000000000', '123456', false)).status).toBe(
       'invalid',
     );
+    expect((await finishLogin(ctx({ ip }), 'nao-e-uuid', '123456', false)).status).toBe('invalid');
+    const rows = await db.select().from(accessLog).where(eq(accessLog.ip, ip));
+    expect(rows.map((r) => [r.event, r.email])).toEqual([
+      ['login_fail', ''],
+      ['login_fail', ''],
+    ]);
+  });
+
+  it('usuário removido após o código ser enviado não abre sessão', async () => {
+    mailer = new MemoryMailer();
+    const user = await newClientUser('removido2@x.com');
+    await startClientLogin(ctx(), 'vila', 'removido2@x.com');
+    await db.update(users).set({ status: 'removed' }).where(eq(users.id, user.id));
+    const f = await finishLogin(ctx(), user.id, codeFrom(), false);
+    expect(f).toEqual({ status: 'invalid' });
+    expect(await events('removido2@x.com')).toContain('login_fail');
+    expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toHaveLength(0);
   });
 
   it('código reutilizado → invalid', async () => {

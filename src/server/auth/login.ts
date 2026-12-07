@@ -7,7 +7,7 @@ import type { Mailer } from '@/server/email/mailer';
 import { loginCodeEmail } from '@/server/email/templates';
 import { issueLoginCode, verifyLoginCode } from './codes';
 import { isBlocked, logAccess, type AccessEntry } from './limits';
-import { hashPassword, verifyPassword } from './password';
+import { verifyPassword } from './password';
 import {
   createSession,
   createTrustedDevice,
@@ -27,13 +27,11 @@ export type LoginCtx = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Hash descartável: quando o e-mail não existe, ainda verificamos uma senha
-// contra ele para que o tempo de resposta não revele quais e-mails existem.
-let dummyHash: Promise<string> | undefined;
-function getDummyHash(): Promise<string> {
-  dummyHash ??= hashPassword('nexgrid-senha-descartavel');
-  return dummyHash;
-}
+// Hash argon2id descartável (mesmos parâmetros de hashPassword: m=19456,t=2,p=1).
+// Quando o e-mail não existe, ainda verificamos uma senha contra ele para que
+// o tempo de resposta não revele quais e-mails existem.
+const DUMMY_HASH =
+  '$argon2id$v=19$m=19456,t=2,p=1$/062sZk+PTg5zX4bszq54w$6orJRA3VTP1jo7JCIsKGt19wZTlUVqPydCmxDDe4TEQ';
 
 function log(
   ctx: LoginCtx,
@@ -126,7 +124,7 @@ export async function startAgencyLogin(
     .limit(1);
 
   const passwordOk = await verifyPassword(
-    user?.passwordHash ?? (await getDummyHash()),
+    user?.passwordHash ?? DUMMY_HASH,
     password,
   );
   if (!user || !user.passwordHash || !passwordOk) {
@@ -160,9 +158,17 @@ export async function finishLogin(
   sessionToken?: string;
   deviceToken?: string;
 }> {
-  if (!UUID_RE.test(pendingUserId)) return { status: 'invalid' };
-  const [user] = await ctx.db.select().from(users).where(eq(users.id, pendingUserId));
-  if (!user) return { status: 'invalid' };
+  const [user] = UUID_RE.test(pendingUserId)
+    ? await ctx.db.select().from(users).where(eq(users.id, pendingUserId))
+    : [];
+  if (!user) {
+    if (await isBlocked(ctx.db, { email: '', ip: ctx.ip }, ctx.now)) {
+      await log(ctx, '', 'locked');
+      return { status: 'blocked' };
+    }
+    await log(ctx, '', 'login_fail');
+    return { status: 'invalid' };
+  }
 
   if (await isBlocked(ctx.db, { email: user.email, ip: ctx.ip }, ctx.now)) {
     await log(ctx, user.email, 'locked', user);
