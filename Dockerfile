@@ -26,6 +26,7 @@ RUN addgroup -S -g 1001 nexgrid && adduser -S -u 1001 -G nexgrid nexgrid
 # Servidor standalone (node_modules enxuto) + arquivos estáticos.
 COPY --from=build --chown=nexgrid:nexgrid /app/.next/standalone ./
 COPY --from=build --chown=nexgrid:nexgrid /app/.next/static ./.next/static
+COPY --from=build --chown=nexgrid:nexgrid /app/public ./public
 # Migrações e scripts de operação (migrar, criar-agencia, criar-pessoa-cliente).
 COPY --from=build --chown=nexgrid:nexgrid /app/drizzle ./drizzle
 COPY --from=build --chown=nexgrid:nexgrid /app/dist-scripts ./dist-scripts
@@ -36,6 +37,9 @@ COPY --from=deps --chown=nexgrid:nexgrid /app/node_modules/@electric-sql/pglite 
 
 USER nexgrid
 EXPOSE 3000
+
+# O Alpine traz wget (busybox), não curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \n  CMD wget -qO- http://127.0.0.1:3000/api/saude || exit 1
 
 # Aplica as migrações; se falharem (código != 0), o servidor não sobe.
 CMD ["sh", "-c", "node dist-scripts/migrar.mjs && exec node server.js"]

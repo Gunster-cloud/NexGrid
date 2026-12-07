@@ -5,7 +5,7 @@ import { normalizeEmail } from '@/server/email-util';
 import { abrirBanco, falhar, SLUG_RE } from './lib';
 
 const USO =
-  'Uso: npm run criar-pessoa-cliente -- --agencia slug-da-agencia --cliente-nome "Vila" --cliente-slug vila --email pessoa@exemplo.com --nome "Maria"';
+  'Uso: node dist-scripts/criar-pessoa-cliente.mjs --agencia slug-da-agencia --cliente-nome "Vila" --cliente-slug vila --email pessoa@exemplo.com --nome "Maria"';
 
 async function main(): Promise<void> {
   const { values } = parseArgs({

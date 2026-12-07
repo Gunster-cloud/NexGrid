@@ -7,7 +7,7 @@ import { abrirBanco, falhar, lerSenhaOculta, SLUG_RE } from './lib';
 
 const MIN_SENHA = 12;
 const USO =
-  'Uso: npm run criar-agencia -- --nome "Minha Agência" --slug minha-agencia --email dono@exemplo.com';
+  'Uso: node dist-scripts/criar-agencia.mjs --nome "Minha Agência" --slug minha-agencia --email dono@exemplo.com';
 
 async function main(): Promise<void> {
   const { values } = parseArgs({

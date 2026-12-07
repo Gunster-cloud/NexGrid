@@ -4,12 +4,12 @@ O NexGrid roda no Coolify (Docker na VPS), atrás do Traefik. A imagem é constr
 
 ## Variáveis de ambiente
 
-Todas são lidas em tempo de execução (o build não precisa delas). Configure-as na aplicação, no Coolify.
+Todas são lidas em tempo de execução (o build não precisa delas). Configure-as na aplicação, no Coolify. Marque `AUTH_SECRET` e `DATABASE_URL` só como variáveis de execução (deixe **Build Variable** desmarcado), para que não sejam injetadas no build.
 
 | Variável | Obrigatória? | Exemplo | Significado |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | Sim | `postgres://usuario:senha@nome-interno-do-postgres:5432/nexgrid` | Conexão com o PostgreSQL (use o endereço interno do recurso no Coolify). Em desenvolvimento, `pglite:./.data/dev` usa um banco em arquivo. |
-| `AUTH_SECRET` | Sim | (gerado no Coolify) | Segredo (mínimo 32 caracteres) que assina cookies e códigos. **Gere dentro do Coolify** (valor aleatório) e nunca o cole em chat, commit ou log. Trocá-lo derruba todas as sessões. |
+| `AUTH_SECRET` | Sim | (gerado no Coolify) | Segredo (mínimo 32 caracteres) que assina cookies e códigos. Gere no terminal da VPS (terminal do servidor no Coolify) com `openssl rand -base64 48`, cole direto no campo da variável no Coolify e nunca o cole em chat, commit ou log. Trocá-lo derruba todas as sessões. |
 | `BASE_DOMAIN` | Sim | `nexgrid.com.br` | Domínio base. `app.<BASE_DOMAIN>` é o painel da agência e `<slug>.<BASE_DOMAIN>` é a página de cada cliente. Em desenvolvimento, `localhost`. |
 | `MAIL_TRANSPORT` | Não (padrão `log`) | `log` | `log` escreve os e-mails nos logs da aplicação; `smtp` envia de verdade. |
 | `SMTP_HOST` | Só com `smtp` | `smtp.exemplo.com` | Servidor SMTP. |
@@ -37,7 +37,9 @@ node dist-scripts/migrar.mjs && exec node server.js
 
 ## Saúde
 
-`GET /api/saude` responde `{"ok":true}` (200) quando o banco responde, ou `{"ok":false}` (503) quando não. Configure-o como health check da aplicação no Coolify. Em caso de falha, o motivo vai para o log (`saude: falha no banco`).
+`GET /api/saude` responde `{"ok":true}` (200) quando o banco responde, ou `{"ok":false}` (503) quando não. A imagem já traz um `HEALTHCHECK` que usa `wget` (a imagem Alpine tem wget, não curl): `wget -qO- http://127.0.0.1:3000/api/saude`. Se configurar o health check no Coolify, use wget também. Em caso de falha, o motivo vai para o log (`saude: falha no banco`).
+
+**Instância única:** mantenha as atualizações graduais (rolling updates) do Coolify desligadas; as migrações não são serializadas entre contêineres.
 
 ## Proxy confiável
 
