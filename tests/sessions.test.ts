@@ -41,6 +41,7 @@ describe('senhas', () => {
     const hash = await hashPassword('senha-forte-123');
     expect(hash).not.toContain('senha-forte-123');
     expect(hash.startsWith('$argon2id$')).toBe(true);
+    expect(hash).toContain('m=19456,t=2,');
     expect(await verifyPassword(hash, 'senha-forte-123')).toBe(true);
     expect(await verifyPassword(hash, 'senha-errada')).toBe(false);
   });
@@ -190,6 +191,23 @@ describe('aparelhos confiáveis', () => {
     const token = await createDevice(user.id);
     expect(await isTrustedDevice(db, other.id, token, SECRET, at(DAY))).toBe(false);
     expect(await isTrustedDevice(db, user.id, 'outro-token', SECRET, at(DAY))).toBe(false);
+  });
+
+  it('não vale para usuário removido', async () => {
+    const user = await newClientUser();
+    const token = await createDevice(user.id);
+    await db.update(users).set({ status: 'removed' }).where(eq(users.id, user.id));
+    expect(await isTrustedDevice(db, user.id, token, SECRET, at(DAY))).toBe(false);
+  });
+
+  it('revokeUserSessions também apaga os aparelhos confiáveis do usuário (e só dele)', async () => {
+    const user = await newClientUser();
+    const other = await newClientUser();
+    await createDevice(user.id);
+    const otherToken = await createDevice(other.id);
+    await revokeUserSessions(db, user.id);
+    expect(await db.select().from(trustedDevices).where(eq(trustedDevices.userId, user.id))).toHaveLength(0);
+    expect(await isTrustedDevice(db, other.id, otherToken, SECRET, at(DAY))).toBe(true);
   });
 });
 

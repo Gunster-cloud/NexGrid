@@ -99,8 +99,12 @@ export async function revokeSession(db: Db, token: string, secret: string): Prom
   await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token, secret)));
 }
 
+/** Remover o acesso mata tudo: sessões e aparelhos confiáveis do usuário. */
 export async function revokeUserSessions(db: Db, userId: string): Promise<void> {
-  await db.delete(sessions).where(eq(sessions.userId, userId));
+  await db.transaction(async (tx) => {
+    await tx.delete(sessions).where(eq(sessions.userId, userId));
+    await tx.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
+  });
 }
 
 /** Aparelho confiável por 30 dias (cookie `ng_aparelho`); pula só a etapa do código. */
@@ -130,8 +134,13 @@ export async function isTrustedDevice(
   const [row] = await db
     .select({ expiresAt: trustedDevices.expiresAt })
     .from(trustedDevices)
+    .innerJoin(users, eq(users.id, trustedDevices.userId))
     .where(
-      and(eq(trustedDevices.tokenHash, hashToken(token, secret)), eq(trustedDevices.userId, userId)),
+      and(
+        eq(trustedDevices.tokenHash, hashToken(token, secret)),
+        eq(trustedDevices.userId, userId),
+        eq(users.status, 'active'),
+      ),
     );
   return !!row && row.expiresAt.getTime() > now.getTime();
 }
