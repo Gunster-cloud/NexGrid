@@ -1,9 +1,13 @@
 import type { HostKind } from '@/server/host';
 import type { Actor } from '@/server/tenancy';
 
-/** Primeiro salto de x-forwarded-for (atrás do proxy), senão x-real-ip, senão ''. */
+/**
+ * Último salto de x-forwarded-for, senão x-real-ip, senão ''.
+ * O Traefik (único proxy confiável) acrescenta o endereço real do cliente ao final da lista;
+ * os saltos anteriores podem ter sido forjados pelo cliente.
+ */
 export function clientIp(headers: { get(name: string): string | null }): string {
-  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  const forwarded = headers.get('x-forwarded-for')?.split(',').at(-1)?.trim();
   if (forwarded) return forwarded;
   return headers.get('x-real-ip')?.trim() ?? '';
 }

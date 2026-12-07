@@ -21,7 +21,7 @@ export default async function EntrarPage({
   const { host, actor } = await getRequestContext();
   if (actor) redirect('/');
   const { erro } = await searchParams;
-  const mensagem = erro ? ERROS[erro] : undefined;
+  const mensagem = erro && Object.hasOwn(ERROS, erro) ? ERROS[erro] : undefined;
 
   let titulo: string;
   let dica: string | null = null;

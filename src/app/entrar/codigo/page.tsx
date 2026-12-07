@@ -24,7 +24,7 @@ export default async function CodigoPage({
   if (!bruto || !verifyPending(bruto, env().AUTH_SECRET)) redirect('/entrar');
 
   const { erro } = await searchParams;
-  const mensagem = erro ? ERROS[erro] : undefined;
+  const mensagem = erro && Object.hasOwn(ERROS, erro) ? ERROS[erro] : undefined;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
@@ -50,10 +50,12 @@ export default async function CodigoPage({
             className="mt-1 w-full rounded border border-neutral-300 px-3 py-2 text-center text-xl tracking-widest text-neutral-900 focus:border-neutral-900 focus:outline-none"
           />
         </label>
-        <label className="mt-4 flex items-center gap-2 text-sm">
-          <input name="lembrar" type="checkbox" />
-          Lembrar este aparelho por 30 dias
-        </label>
+        {host.kind === 'app' && (
+          <label className="mt-4 flex items-center gap-2 text-sm">
+            <input name="lembrar" type="checkbox" />
+            Lembrar este aparelho por 30 dias
+          </label>
+        )}
         <button
           type="submit"
           className="mt-6 w-full rounded bg-neutral-900 px-4 py-2 font-medium text-white hover:bg-neutral-700"

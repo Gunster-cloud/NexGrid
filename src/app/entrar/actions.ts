@@ -100,14 +100,15 @@ export async function confirmarCodigo(form: FormData): Promise<void> {
     login,
     userId,
     texto(form, 'codigo').replace(/\s/g, ''),
-    form.get('lembrar') === 'on',
+    // Aparelho confiável só existe no painel da agência (app.).
+    host.kind === 'app' && form.get('lembrar') === 'on',
   );
   if (r.status === 'blocked') redirect('/entrar/codigo?erro=bloqueado');
   // Inválido, expirado e tentativas esgotadas têm a mesma mensagem: assim um e-mail inexistente não se distingue.
   if (r.status !== 'ok' || !r.sessionToken) redirect('/entrar/codigo?erro=codigo');
 
   await abrirSessao(r.sessionToken, host.kind === 'app');
-  if (r.deviceToken) {
+  if (host.kind === 'app' && r.deviceToken) {
     jar.set(COOKIE_APARELHO, r.deviceToken, cookieOptions(DEVICE_COOKIE_MAX_AGE_S));
   }
   jar.delete(COOKIE_PENDENTE);
@@ -115,7 +116,15 @@ export async function confirmarCodigo(form: FormData): Promise<void> {
 }
 
 export async function sair(): Promise<void> {
-  const { login } = await loginCtx();
+  // Sair não envia e-mail: não monta o mailer, assim funciona mesmo sem a configuração de e-mail.
+  const { ip, userAgent } = await getRequestContext();
+  const login: LoginCtx = {
+    db: getDb(),
+    mailer: { send: async () => {} },
+    secret: env().AUTH_SECRET,
+    ip,
+    userAgent,
+  };
   const jar = await cookies();
   const token = jar.get(COOKIE_SESSAO)?.value;
   if (token) await logout(login, token);

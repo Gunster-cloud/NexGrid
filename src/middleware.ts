@@ -16,7 +16,12 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // A verificação de saúde (balanceador/Coolify) não depende do host.
-  if (pathname === '/api/saude') return NextResponse.next();
+  if (pathname === '/api/saude') {
+    // Nunca deixa um x-ng-host vindo de fora chegar à rota.
+    const limpos = new Headers(request.headers);
+    limpos.delete('x-ng-host');
+    return NextResponse.next({ request: { headers: limpos } });
+  }
 
   const baseDomain = process.env.BASE_DOMAIN ?? '';
   const host = parseHost(request.headers.get('host') ?? '', baseDomain);

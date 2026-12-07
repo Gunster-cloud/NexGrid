@@ -5,8 +5,9 @@ import type { Actor } from '@/server/tenancy';
 const h = (o: Record<string, string>) => ({ get: (n: string) => o[n.toLowerCase()] ?? null });
 
 describe('clientIp', () => {
-  it('usa o primeiro salto de x-forwarded-for', () => {
-    expect(clientIp(h({ 'x-forwarded-for': ' 203.0.113.9 , 10.0.0.1', 'x-real-ip': '1.1.1.1' }))).toBe('203.0.113.9');
+  it('usa o último salto de x-forwarded-for (o que o proxy confiável acrescentou)', () => {
+    expect(clientIp(h({ 'x-forwarded-for': '6.6.6.6 , 203.0.113.9 ', 'x-real-ip': '1.1.1.1' }))).toBe('203.0.113.9');
+    expect(clientIp(h({ 'x-forwarded-for': '203.0.113.9' }))).toBe('203.0.113.9');
   });
   it('cai para x-real-ip e depois para vazio', () => {
     expect(clientIp(h({ 'x-real-ip': '198.51.100.7' }))).toBe('198.51.100.7');
