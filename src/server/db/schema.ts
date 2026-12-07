@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   check,
+  index,
   integer,
   pgEnum,
   pgTable,
@@ -70,17 +71,21 @@ export const users = pgTable(
   ],
 );
 
-export const loginCodes = pgTable('login_codes', {
-  id: id(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
-  codeHash: text('code_hash').notNull(),
-  expiresAt: tstz('expires_at').notNull(),
-  attempts: integer('attempts').notNull().default(0),
-  usedAt: tstz('used_at'),
-  createdAt: createdAt(),
-});
+export const loginCodes = pgTable(
+  'login_codes',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    usedAt: tstz('used_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('login_codes_user_id_idx').on(t.userId)],
+);
 
 export const sessions = pgTable('sessions', {
   id: id(),

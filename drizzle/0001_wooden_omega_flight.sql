@@ -1,0 +1,1 @@
+CREATE INDEX "login_codes_user_id_idx" ON "login_codes" USING btree ("user_id");
