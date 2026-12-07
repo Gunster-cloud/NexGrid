@@ -118,16 +118,23 @@ export const trustedDevices = pgTable(
   (t) => [index('trusted_devices_user_id_idx').on(t.userId)],
 );
 
-export const accessLog = pgTable('access_log', {
-  id: id(),
-  agencyId: uuid('agency_id'),
-  userId: uuid('user_id'),
-  email: text('email').notNull(),
-  event: accessEvent('event').notNull(),
-  ip: text('ip'),
-  userAgent: text('user_agent'),
-  createdAt: createdAt(),
-});
+export const accessLog = pgTable(
+  'access_log',
+  {
+    id: id(),
+    agencyId: uuid('agency_id'),
+    userId: uuid('user_id'),
+    email: text('email').notNull(),
+    event: accessEvent('event').notNull(),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('access_log_email_created_at_idx').on(t.email, t.createdAt),
+    index('access_log_ip_created_at_idx').on(t.ip, t.createdAt),
+  ],
+);
 
 export type AgencyRow = typeof agencies.$inferSelect;
 export type ClientRow = typeof clients.$inferSelect;
