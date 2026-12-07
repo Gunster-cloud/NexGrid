@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Db } from '@/server/db';
@@ -6,7 +7,7 @@ import { MemoryMailer } from '@/server/email/mailer';
 import { hashPassword } from '@/server/auth/password';
 import { getActorFromSession } from '@/server/auth/sessions';
 import { LIMITS } from '@/server/auth/limits';
-import { finishLogin, logout, startAgencyLogin, startClientLogin } from '@/server/auth/login';
+import { finishLogin as finishReal, logout, startAgencyLogin, startClientLogin } from '@/server/auth/login';
 import { createTestDb } from './helpers/db';
 import { makeAgency, makeClient, makeUser } from './helpers/factories';
 
@@ -26,6 +27,18 @@ const ctx = (over: { ip?: string } = {}) => ({
   ip: over.ip ?? `10.0.0.${++n}`,
   userAgent: 'vitest',
 });
+type U = { id: string; email: string; role: string };
+/** Atalho: usuário real (e-mail vem dele) ou id solto (sem e-mail), no host do papel do usuário. */
+const finishLogin = (
+  c: ReturnType<typeof ctx>,
+  who: U | string,
+  code: string,
+  remember: boolean,
+  kind?: 'app' | 'client',
+) => {
+  const u = typeof who === 'string' ? { id: who, email: '', role: 'client' } : who;
+  return finishReal(c, { userId: u.id, email: u.email }, code, remember, kind ?? (u.role === 'client' ? 'client' : 'app'));
+};
 const codeFrom = (i = mailer.sent.length - 1) => mailer.sent[i].text.match(/\d{6}/)![0];
 const events = async (email: string) =>
   (await db.select().from(accessLog).where(eq(accessLog.email, email))).map((r) => r.event);
@@ -60,7 +73,7 @@ describe('login de cliente', () => {
     expect(mailer.sent[0].to).toBe('ana@x.com');
     expect(mailer.sent[0].text).toContain('Vila');
 
-    const f = await finishLogin(ctx(), user.id, codeFrom(), false);
+    const f = await finishLogin(ctx(), user, codeFrom(), false);
     expect(f.status).toBe('ok');
     expect(f.deviceToken).toBeUndefined();
     const actor = await getActorFromSession(db, f.sessionToken!, SECRET);
@@ -74,7 +87,7 @@ describe('login de cliente', () => {
     await startClientLogin(ctx(), 'vila', 'errado@x.com');
     const real = codeFrom();
     const wrong = real === '000000' ? '111111' : '000000';
-    expect((await finishLogin(ctx(), user.id, wrong, false)).status).toBe('invalid');
+    expect((await finishLogin(ctx(), user, wrong, false)).status).toBe('invalid');
     expect(await events('errado@x.com')).toContain('login_fail');
   });
 
@@ -124,14 +137,14 @@ describe('login de cliente', () => {
     const u = await newClientUser('alvo@x.com');
     await startClientLogin(ctx(), 'vila', 'alvo@x.com');
     for (let i = 0; i < LIMITS.perEmail.failures; i++) {
-      await finishLogin(ctx(), u.id, '12345x', false);
+      await finishLogin(ctx(), u, '12345x', false);
     }
     mailer = new MemoryMailer();
     const r = await startClientLogin(ctx(), 'vila', 'alvo@x.com');
     expect(r).toEqual({ status: 'blocked' });
     expect(mailer.sent).toHaveLength(0);
     expect(await events('alvo@x.com')).toContain('locked');
-    expect((await finishLogin(ctx(), u.id, '123456', false)).status).toBe('blocked');
+    expect((await finishLogin(ctx(), u, '123456', false)).status).toBe('blocked');
   });
 });
 
@@ -143,7 +156,7 @@ describe('login da agência', () => {
     expect(r).toEqual({ status: 'code_sent', pendingUserId: user.id });
     expect(mailer.sent[0].to).toBe('equipe@nexgrid.com');
     expect(mailer.sent[0].text).toContain('NexGrid');
-    const f = await finishLogin(ctx(), user.id, codeFrom(), false);
+    const f = await finishLogin(ctx(), user, codeFrom(), false);
     expect(f.status).toBe('ok');
     expect(await getActorFromSession(db, f.sessionToken!, SECRET)).toMatchObject({ role: 'staff', clientId: null });
   });
@@ -177,7 +190,7 @@ describe('login da agência', () => {
     mailer = new MemoryMailer();
     const user = await newStaff('lembra@nexgrid.com');
     await startAgencyLogin(ctx(), 'lembra@nexgrid.com', PASSWORD);
-    const f = await finishLogin(ctx(), user.id, codeFrom(), true);
+    const f = await finishLogin(ctx(), user, codeFrom(), true);
     expect(f.status).toBe('ok');
     expect(f.deviceToken).toBeTruthy();
 
@@ -196,7 +209,7 @@ describe('login da agência', () => {
     mailer = new MemoryMailer();
     const user = await newStaff('vaisair@nexgrid.com');
     await startAgencyLogin(ctx(), 'vaisair@nexgrid.com', PASSWORD);
-    const f = await finishLogin(ctx(), user.id, codeFrom(), true);
+    const f = await finishLogin(ctx(), user, codeFrom(), true);
     await db.update(users).set({ status: 'removed' }).where(eq(users.id, user.id));
     mailer = new MemoryMailer();
     const r = await startAgencyLogin(ctx(), 'vaisair@nexgrid.com', PASSWORD, f.deviceToken);
@@ -226,21 +239,109 @@ describe('login da agência', () => {
   });
 });
 
+describe('bloqueio por e-mail não tranca o dono com aparelho confiável', () => {
+  async function dono(email: string) {
+    mailer = new MemoryMailer();
+    const user = await newStaff(email);
+    await startAgencyLogin(ctx(), email, PASSWORD);
+    const f = await finishLogin(ctx(), user, codeFrom(), true);
+    return { user, device: f.deviceToken! };
+  }
+  async function encherEmail(email: string) {
+    // o login de preparação já contou 1 code_sent
+    for (let i = 0; i < LIMITS.perEmail.failures - 1; i++) {
+      expect((await startAgencyLogin(ctx(), email, 'errada')).status).toBe('invalid');
+    }
+  }
+
+  it('balde do e-mail cheio + aparelho válido + senha certa → logged_in', async () => {
+    const { device } = await dono('dono1@nexgrid.com');
+    await encherEmail('dono1@nexgrid.com');
+    mailer = new MemoryMailer();
+    const r = await startAgencyLogin(ctx(), 'dono1@nexgrid.com', PASSWORD, device);
+    expect(r.status).toBe('logged_in');
+    expect(r.sessionToken).toBeTruthy();
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('balde cheio + senha certa sem aparelho → blocked; com aparelho mas senha errada → blocked', async () => {
+    const { device } = await dono('dono2@nexgrid.com');
+    await encherEmail('dono2@nexgrid.com');
+    mailer = new MemoryMailer();
+    expect(await startAgencyLogin(ctx(), 'dono2@nexgrid.com', PASSWORD)).toEqual({ status: 'blocked' });
+    expect(await startAgencyLogin(ctx(), 'dono2@nexgrid.com', PASSWORD, 'aparelho-falso')).toEqual({ status: 'blocked' });
+    expect(await startAgencyLogin(ctx(), 'dono2@nexgrid.com', 'errada', device)).toEqual({ status: 'blocked' });
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('balde do IP cheio + aparelho válido → blocked', async () => {
+    const { device } = await dono('dono3@nexgrid.com');
+    const ip = '203.0.113.77';
+    for (let i = 0; i < LIMITS.perIp.failures; i++) {
+      await startAgencyLogin(ctx({ ip }), `z${i}@nexgrid.com`, 'errada');
+    }
+    expect(await startAgencyLogin(ctx({ ip }), 'dono3@nexgrid.com', PASSWORD, device)).toEqual({ status: 'blocked' });
+  });
+});
+
 describe('finishLogin e logout', () => {
-  it('sem código pendente ou id desconhecido → invalid e registra login_fail por IP', async () => {
+  it('sem código pendente ou id desconhecido → invalid e registra login_fail no e-mail e no IP', async () => {
     mailer = new MemoryMailer();
     const user = await newClientUser('sempendente@x.com');
-    expect((await finishLogin(ctx(), user.id, '123456', false)).status).toBe('invalid');
+    expect((await finishLogin(ctx(), user, '123456', false)).status).toBe('invalid');
     const ip = '198.51.100.7';
-    expect((await finishLogin(ctx({ ip }), '00000000-0000-0000-0000-000000000000', '123456', false)).status).toBe(
+    const c = ctx({ ip });
+    expect(
+      (await finishReal(c, { userId: '00000000-0000-0000-0000-000000000000', email: ' Fantasma@X.com' }, '123456', false, 'client')).status,
+    ).toBe('invalid');
+    expect((await finishReal(c, { userId: 'nao-e-uuid', email: 'fantasma@x.com' }, '123456', false, 'client')).status).toBe(
       'invalid',
     );
-    expect((await finishLogin(ctx({ ip }), 'nao-e-uuid', '123456', false)).status).toBe('invalid');
     const rows = await db.select().from(accessLog).where(eq(accessLog.ip, ip));
     expect(rows.map((r) => [r.event, r.email])).toEqual([
-      ['login_fail', ''],
-      ['login_fail', ''],
+      ['login_fail', 'fantasma@x.com'],
+      ['login_fail', 'fantasma@x.com'],
     ]);
+  });
+
+  it('e-mail real e desconhecido dão a mesma sequência de status (inclusive quando surge blocked) e nada vai ao balde vazio', async () => {
+    mailer = new MemoryMailer();
+    await newClientUser('realseq@x.com');
+    const rodar = async (email: string) => {
+      const seq: string[] = [];
+      let pendente: { userId: string; email: string } | undefined;
+      for (let i = 0; i < LIMITS.perEmail.failures + 2; i++) {
+        const c = ctx();
+        const st = await startClientLogin(c, 'vila', email);
+        seq.push(`start:${st.status}`);
+        // como a ação: usa o id real quando existe; senão um UUID aleatório
+        pendente = { userId: st.pendingUserId ?? randomUUID(), email };
+        const wrong = i % 2 ? '111111' : '000000';
+        seq.push(`fim:${(await finishReal(c, pendente, wrong, false, 'client')).status}`);
+      }
+      return seq;
+    };
+    const real = await rodar('realseq@x.com');
+    const fantasma = await rodar('fantasmaseq@x.com');
+    expect(fantasma).toEqual(real);
+    expect(real.some((x) => x.endsWith('blocked'))).toBe(true);
+    expect(await events('')).toEqual([]);
+  });
+
+  it('login pendente de cliente não vira sessão no host da agência (e vice-versa)', async () => {
+    mailer = new MemoryMailer();
+    const cli = await newClientUser('papel-cli@x.com');
+    await startClientLogin(ctx(), 'vila', 'papel-cli@x.com');
+    const code = codeFrom();
+    expect((await finishLogin(ctx(), cli, code, true, 'app')).status).toBe('invalid');
+    expect(await db.select().from(sessions).where(eq(sessions.userId, cli.id))).toHaveLength(0);
+
+    const staff = await newStaff('papel-staff@nexgrid.com');
+    await startAgencyLogin(ctx(), 'papel-staff@nexgrid.com', PASSWORD);
+    const code2 = codeFrom();
+    const r = await finishLogin(ctx(), staff, code2, true, 'client');
+    expect(r).toEqual({ status: 'invalid' });
+    expect(await db.select().from(sessions).where(eq(sessions.userId, staff.id))).toHaveLength(0);
   });
 
   it('usuário removido após o código ser enviado não abre sessão', async () => {
@@ -248,7 +349,7 @@ describe('finishLogin e logout', () => {
     const user = await newClientUser('removido2@x.com');
     await startClientLogin(ctx(), 'vila', 'removido2@x.com');
     await db.update(users).set({ status: 'removed' }).where(eq(users.id, user.id));
-    const f = await finishLogin(ctx(), user.id, codeFrom(), false);
+    const f = await finishLogin(ctx(), user, codeFrom(), false);
     expect(f).toEqual({ status: 'invalid' });
     expect(await events('removido2@x.com')).toContain('login_fail');
     expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toHaveLength(0);
@@ -259,15 +360,15 @@ describe('finishLogin e logout', () => {
     const user = await newClientUser('reuso@x.com');
     await startClientLogin(ctx(), 'vila', 'reuso@x.com');
     const code = codeFrom();
-    expect((await finishLogin(ctx(), user.id, code, false)).status).toBe('ok');
-    expect((await finishLogin(ctx(), user.id, code, false)).status).toBe('invalid');
+    expect((await finishLogin(ctx(), user, code, false)).status).toBe('ok');
+    expect((await finishLogin(ctx(), user, code, false)).status).toBe('invalid');
   });
 
   it('logout encerra a sessão e registra logout', async () => {
     mailer = new MemoryMailer();
     const user = await newClientUser('sair@x.com');
     await startClientLogin(ctx(), 'vila', 'sair@x.com');
-    const f = await finishLogin(ctx(), user.id, codeFrom(), false);
+    const f = await finishLogin(ctx(), user, codeFrom(), false);
     await logout(ctx(), f.sessionToken!);
     expect(await getActorFromSession(db, f.sessionToken!, SECRET)).toBeNull();
     expect(await events('sair@x.com')).toContain('logout');

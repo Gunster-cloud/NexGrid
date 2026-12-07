@@ -62,6 +62,12 @@ async function countFailures(
   return row?.n ?? 0;
 }
 
+/** Só o limite por IP (sempre vale, mesmo para quem tem aparelho confiável). */
+export async function isIpBlocked(db: Db, ip: string, now: Date = new Date()): Promise<boolean> {
+  const byIp = await countFailures(db, accessLog.ip, ip, LIMITS.perIp.minutes, now);
+  return byIp >= LIMITS.perIp.failures;
+}
+
 /** Bloqueia por excesso de falhas de login por e-mail ou por IP na janela. */
 export async function isBlocked(
   db: Db,

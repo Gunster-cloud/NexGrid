@@ -15,19 +15,9 @@ export type RequestContext = {
   userAgent: string;
 };
 
+// Sempre recalcula a partir do cabeçalho Host: não confia em x-ng-host (defesa em profundidade).
 function hostFromHeaders(h: Headers): HostKind {
-  const baseDomain = env().BASE_DOMAIN;
-  const raw = h.get('x-ng-host');
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as HostKind;
-      if (parsed.kind === 'app' || parsed.kind === 'unknown') return { kind: parsed.kind };
-      if (parsed.kind === 'client' && typeof parsed.slug === 'string') return parsed;
-    } catch {
-      // cai no cálculo direto abaixo
-    }
-  }
-  return parseHost(h.get('host') ?? '', baseDomain);
+  return parseHost(h.get('host') ?? '', env().BASE_DOMAIN);
 }
 
 /** Lê host, cookie de sessão e cabeçalhos. Actor de outro host (ou de outro cliente) vira null. */

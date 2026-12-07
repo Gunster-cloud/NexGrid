@@ -6,7 +6,7 @@ import { getClientBySlug } from '@/server/repo/clients';
 import type { Mailer } from '@/server/email/mailer';
 import { loginCodeEmail } from '@/server/email/templates';
 import { issueLoginCode, verifyLoginCode } from './codes';
-import { isBlocked, logAccess, type AccessEntry } from './limits';
+import { isBlocked, isIpBlocked, logAccess, type AccessEntry } from './limits';
 import { verifyPassword } from './password';
 import {
   createSession,
@@ -105,7 +105,14 @@ export async function startAgencyLogin(
   sessionToken?: string;
 }> {
   const norm = normalizeEmail(email);
-  if (await isBlocked(ctx.db, { email: norm, ip: ctx.ip }, ctx.now)) {
+  // O limite por IP sempre vale. O por e-mail cede só a quem prova ser o dono:
+  // senha certa + aparelho confiável válido (senão qualquer um trancaria o dono de fora).
+  if (await isIpBlocked(ctx.db, ctx.ip, ctx.now)) {
+    await log(ctx, norm, 'locked');
+    return { status: 'blocked' };
+  }
+  const emailBlocked = await isBlocked(ctx.db, { email: norm, ip: ctx.ip }, ctx.now);
+  if (emailBlocked && !deviceToken) {
     await log(ctx, norm, 'locked');
     return { status: 'blocked' };
   }
@@ -127,12 +134,24 @@ export async function startAgencyLogin(
     user?.passwordHash ?? DUMMY_HASH,
     password,
   );
-  if (!user || !user.passwordHash || !passwordOk) {
+  const credentialsOk = Boolean(user && user.passwordHash && passwordOk);
+
+  const trusted =
+    credentialsOk && deviceToken
+      ? await isTrustedDevice(ctx.db, user!.id, deviceToken, ctx.secret, ctx.now)
+      : false;
+
+  if (emailBlocked && !trusted) {
+    // Sem prova de dono, o bloqueio por e-mail segue valendo (e não conta como nova falha).
+    await log(ctx, norm, 'locked');
+    return { status: 'blocked' };
+  }
+  if (!credentialsOk || !user) {
     await log(ctx, norm, 'login_fail', user);
     return { status: 'invalid' };
   }
 
-  if (deviceToken && (await isTrustedDevice(ctx.db, user.id, deviceToken, ctx.secret, ctx.now))) {
+  if (trusted) {
     const sessionToken = await createSession(
       ctx.db,
       user.id,
@@ -148,54 +167,56 @@ export async function startAgencyLogin(
   return { status: 'code_sent', pendingUserId: user.id };
 }
 
+/**
+ * Conclui o login. O e-mail vem do valor pendente assinado (nunca do formulário) e é
+ * usado nos dois ramos (usuário real ou id desconhecido), para que o bloqueio e o
+ * registro sejam idênticos e a resposta não revele se o e-mail existe.
+ * `hostKind` é o tipo do host atual: agência só entra em `app`, cliente só em `client`.
+ */
 export async function finishLogin(
   ctx: LoginCtx,
-  pendingUserId: string,
+  pending: { userId: string; email: string },
   code: string,
   remember: boolean,
+  hostKind: 'app' | 'client',
 ): Promise<{
   status: 'ok' | 'invalid' | 'expired' | 'too_many' | 'blocked';
   sessionToken?: string;
   deviceToken?: string;
 }> {
-  const [user] = UUID_RE.test(pendingUserId)
-    ? await ctx.db.select().from(users).where(eq(users.id, pendingUserId))
+  const norm = normalizeEmail(pending.email);
+  const [user] = UUID_RE.test(pending.userId)
+    ? await ctx.db.select().from(users).where(eq(users.id, pending.userId))
     : [];
-  if (!user) {
-    if (await isBlocked(ctx.db, { email: '', ip: ctx.ip }, ctx.now)) {
-      await log(ctx, '', 'locked');
-      return { status: 'blocked' };
-    }
-    await log(ctx, '', 'login_fail');
-    return { status: 'invalid' };
-  }
+  const known = user && user.email === norm ? user : undefined;
 
-  if (await isBlocked(ctx.db, { email: user.email, ip: ctx.ip }, ctx.now)) {
-    await log(ctx, user.email, 'locked', user);
+  if (await isBlocked(ctx.db, { email: norm, ip: ctx.ip }, ctx.now)) {
+    await log(ctx, norm, 'locked', known);
     return { status: 'blocked' };
   }
-  if (user.status !== 'active') {
-    await log(ctx, user.email, 'login_fail', user);
+  const roleOk = known && (hostKind === 'app' ? known.role !== 'client' : known.role === 'client');
+  if (!known || known.status !== 'active' || !roleOk) {
+    await log(ctx, norm, 'login_fail', known);
     return { status: 'invalid' };
   }
 
-  const result = await verifyLoginCode(ctx.db, user.id, code, ctx.secret, ctx.now);
+  const result = await verifyLoginCode(ctx.db, known.id, code, ctx.secret, ctx.now);
   if (result !== 'ok') {
-    await log(ctx, user.email, 'login_fail', user);
+    await log(ctx, norm, 'login_fail', known);
     return { status: result };
   }
 
   const sessionToken = await createSession(
     ctx.db,
-    user.id,
+    known.id,
     { ip: ctx.ip, userAgent: ctx.userAgent },
     ctx.secret,
     ctx.now,
   );
   const deviceToken = remember
-    ? await createTrustedDevice(ctx.db, user.id, ctx.secret, ctx.now)
+    ? await createTrustedDevice(ctx.db, known.id, ctx.secret, ctx.now)
     : undefined;
-  await log(ctx, user.email, 'login_ok', user);
+  await log(ctx, norm, 'login_ok', known);
   return { status: 'ok', sessionToken, deviceToken };
 }
 

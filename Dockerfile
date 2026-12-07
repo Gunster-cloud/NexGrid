@@ -39,7 +39,8 @@ USER nexgrid
 EXPOSE 3000
 
 # O Alpine traz wget (busybox), não curl.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \n  CMD wget -qO- http://127.0.0.1:3000/api/saude || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/saude || exit 1
 
 # Aplica as migrações; se falharem (código != 0), o servidor não sobe.
 CMD ["sh", "-c", "node dist-scripts/migrar.mjs && exec node server.js"]

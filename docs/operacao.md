@@ -2,6 +2,11 @@
 
 O NexGrid roda no Coolify (Docker na VPS), atrás do Traefik. A imagem é construída pelo `Dockerfile` da raiz.
 
+## Requisitos
+
+- **PostgreSQL 15 ou mais novo** é obrigatório (as migrações usam `UNIQUE NULLS NOT DISTINCT`). Recomendado: **PostgreSQL 17**.
+- **Não publique a porta 3000 do contêiner no host.** Todo o tráfego deve entrar pelo Traefik; só assim o `X-Forwarded-For` é confiável (veja "Proxy confiável").
+
 ## Variáveis de ambiente
 
 Todas são lidas em tempo de execução (o build não precisa delas). Configure-as na aplicação, no Coolify. Marque `AUTH_SECRET` e `DATABASE_URL` só como variáveis de execução (deixe **Build Variable** desmarcado), para que não sejam injetadas no build.
