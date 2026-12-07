@@ -1,0 +1,124 @@
+'use server';
+
+import { randomUUID } from 'node:crypto';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { getDb } from '@/server/db';
+import { env } from '@/server/env';
+import { createMailer } from '@/server/email/mailer';
+import {
+  finishLogin,
+  logout,
+  startAgencyLogin,
+  startClientLogin,
+  type LoginCtx,
+} from '@/server/auth/login';
+import { signPending, verifyPending } from '@/server/auth/pending';
+import { SESSION_RULES } from '@/server/auth/sessions';
+import {
+  COOKIE_APARELHO,
+  COOKIE_PENDENTE,
+  COOKIE_SESSAO,
+  DEVICE_COOKIE_MAX_AGE_S,
+  PENDING_COOKIE_MAX_AGE_S,
+  cookieOptions,
+} from '@/server/cookies';
+import { getRequestContext } from '@/server/request';
+
+const DAY_S = 86_400;
+
+function texto(form: FormData, campo: string): string {
+  const v = form.get(campo);
+  return typeof v === 'string' ? v : '';
+}
+
+async function loginCtx(): Promise<{ login: LoginCtx; host: Awaited<ReturnType<typeof getRequestContext>>['host'] }> {
+  const { host, ip, userAgent } = await getRequestContext();
+  const e = env();
+  return { host, login: { db: getDb(), mailer: createMailer(e), secret: e.AUTH_SECRET, ip, userAgent } };
+}
+
+async function guardarPendente(userId: string): Promise<void> {
+  const jar = await cookies();
+  jar.set(
+    COOKIE_PENDENTE,
+    signPending(userId, env().AUTH_SECRET),
+    cookieOptions(PENDING_COOKIE_MAX_AGE_S),
+  );
+}
+
+async function abrirSessao(token: string, agencia: boolean): Promise<void> {
+  const maxDays = agencia ? SESSION_RULES.agency.maxDays : SESSION_RULES.client.maxDays;
+  (await cookies()).set(COOKIE_SESSAO, token, cookieOptions(maxDays * DAY_S));
+}
+
+export async function entrarAgencia(form: FormData): Promise<void> {
+  const { host, login } = await loginCtx();
+  if (host.kind !== 'app') redirect('/entrar');
+
+  const jar = await cookies();
+  const r = await startAgencyLogin(
+    login,
+    texto(form, 'email'),
+    texto(form, 'senha'),
+    jar.get(COOKIE_APARELHO)?.value,
+  );
+  if (r.status === 'blocked') redirect('/entrar?erro=bloqueado');
+  if (r.status === 'invalid') redirect('/entrar?erro=credenciais');
+  if (r.status === 'logged_in' && r.sessionToken) {
+    await abrirSessao(r.sessionToken, true);
+    redirect('/');
+  }
+  if (r.pendingUserId) {
+    await guardarPendente(r.pendingUserId);
+    redirect('/entrar/codigo');
+  }
+  redirect('/entrar?erro=credenciais');
+}
+
+export async function entrarCliente(form: FormData): Promise<void> {
+  const { host, login } = await loginCtx();
+  if (host.kind !== 'client') redirect('/entrar');
+
+  const r = await startClientLogin(login, host.slug, texto(form, 'email'));
+  if (r.status === 'blocked') redirect('/entrar?erro=bloqueado');
+  // Mesmo e-mail inexistente segue para a tela do código: a resposta não revela se ele existe.
+  await guardarPendente(r.pendingUserId ?? randomUUID());
+  redirect('/entrar/codigo');
+}
+
+export async function confirmarCodigo(form: FormData): Promise<void> {
+  const { host, login } = await loginCtx();
+  if (host.kind === 'unknown') redirect('/entrar');
+
+  const jar = await cookies();
+  const bruto = jar.get(COOKIE_PENDENTE)?.value;
+  const userId = bruto ? verifyPending(bruto, login.secret) : null;
+  if (!userId) redirect('/entrar');
+
+  const r = await finishLogin(
+    login,
+    userId,
+    texto(form, 'codigo').replace(/\s/g, ''),
+    form.get('lembrar') === 'on',
+  );
+  if (r.status === 'blocked') redirect('/entrar/codigo?erro=bloqueado');
+  // Inválido, expirado e tentativas esgotadas têm a mesma mensagem: assim um e-mail inexistente não se distingue.
+  if (r.status !== 'ok' || !r.sessionToken) redirect('/entrar/codigo?erro=codigo');
+
+  await abrirSessao(r.sessionToken, host.kind === 'app');
+  if (r.deviceToken) {
+    jar.set(COOKIE_APARELHO, r.deviceToken, cookieOptions(DEVICE_COOKIE_MAX_AGE_S));
+  }
+  jar.delete(COOKIE_PENDENTE);
+  redirect('/');
+}
+
+export async function sair(): Promise<void> {
+  const { login } = await loginCtx();
+  const jar = await cookies();
+  const token = jar.get(COOKIE_SESSAO)?.value;
+  if (token) await logout(login, token);
+  jar.delete(COOKIE_SESSAO);
+  redirect('/entrar');
+}

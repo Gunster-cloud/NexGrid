@@ -43,3 +43,6 @@ next-env.d.ts
 
 # superpowers
 .superpowers/
+
+# dev database (PGlite)
+/.data/
