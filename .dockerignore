@@ -1,0 +1,12 @@
+.git
+node_modules
+.next
+.data
+.env*
+!.env.example
+.superpowers
+tests
+dist-scripts
+docs
+*.tsbuildinfo
+npm-debug.log*
