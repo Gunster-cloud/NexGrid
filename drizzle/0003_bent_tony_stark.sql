@@ -1,0 +1,2 @@
+CREATE INDEX "access_log_email_created_at_idx" ON "access_log" USING btree ("email","created_at");--> statement-breakpoint
+CREATE INDEX "access_log_ip_created_at_idx" ON "access_log" USING btree ("ip","created_at");

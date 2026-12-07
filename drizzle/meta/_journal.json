@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796660939032,
+      "tag": "0000_futuristic_agent_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796661311368,
+      "tag": "0001_wooden_omega_flight",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796661524049,
+      "tag": "0002_sleepy_bug",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796661681176,
+      "tag": "0003_bent_tony_stark",
+      "breakpoints": true
+    }
+  ]
+}
